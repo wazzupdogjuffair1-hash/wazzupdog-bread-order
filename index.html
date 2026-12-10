@@ -1,0 +1,89 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wazzupdog- bread - order</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--c:#c62828;--bg:#fff7e8;--card:#fff;--ink:#2b1a12}
+body.dark{--bg:#1d1512;--card:#2d221d;--ink:#fbeedc}
+body{margin:0;font-family:system-ui,Tahoma;background:var(--bg);color:var(--ink)}
+header{background:var(--c);color:#fff;padding:12px;display:flex;gap:8px;align-items:center}header b{flex:1}header img{width:44px;height:44px;border-radius:10px}
+main{max-width:720px;margin:auto;padding:12px}section{background:var(--card);border-radius:16px;padding:14px;margin-bottom:12px}
+input,select,textarea,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #bba;background:var(--card);color:var(--ink);box-sizing:border-box;max-width:100%}
+button{background:var(--c);color:#fff;border:0;cursor:pointer}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.grid button{background:var(--bg);color:var(--ink)}.grid .on{outline:3px solid var(--c)}
+.order{border-inline-start:6px solid var(--c);padding:8px;margin:8px 0}.alert{background:#ffd600;color:#000;font-weight:700}
+@media print{header,.np{display:none!important}body{background:#fff;color:#000}}
+</style></head><body>
+<header><img id="logo" src="icon.png" alt="wazzupdog"><b>wazzupdog 🥖 bread order</b><button id="lang">EN</button><button id="dark">🌓</button><button id="out" hidden>⎋</button></header>
+<main id="app"></main>
+<script type="module">
+import cfg from './config.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import * as A from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import * as F from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+const app=initializeApp(cfg),auth=A.getAuth(app),db=F.getFirestore(app);
+const $=s=>document.querySelector(s),store=localStorage;
+let L=store.l||'ar',me,conf={price:.1,time:'12:00',juffair:70,hamala:50,color:'#c62828'},orders=[],live=[],stops=[],stopY,chart1,chart2;
+const today=new Date().toLocaleDateString('en-CA');let day=today,branch='all';
+const T=(a,e)=>L=='ar'?a:e,esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const BN=b=>b=='juffair'?T('الجفير','Juffair'):T('الهملة','Hamala'),BR=['juffair','hamala'];
+const ST=s=>({sent:T('✔ تم الإرسال','✔ Sent'),received:T('✔✔ استلم المخبز، جاري التنفيذ','✔✔ Received, in progress'),done:T('🥖 تم التسليم','🥖 Delivered')})[s];
+const sum=a=>a.reduce((s,o)=>s+o.qty,0),cost=a=>a.reduce((s,o)=>s+o.qty*o.price,0).toFixed(3)+' BHD';
+const run=async f=>{try{await f()}catch(e){alert(T('تعذر تنفيذ العملية: ','Action failed: ')+(e.code||e.message))}};
+const ref=(...p)=>F.doc(db,...p),opts=a=>a.map(([v,n])=>`<option value="${v}">${n}</option>`).join('');
+function lang(){document.documentElement.lang=L;document.documentElement.dir=L=='ar'?'rtl':'ltr';$('#lang').textContent=L=='ar'?'EN':'ع'}
+$('#lang').onclick=()=>{L=L=='ar'?'en':'ar';store.l=L;lang();me?shell():login()};
+if(store.d)document.body.className='dark';$('#dark').onclick=()=>store.d=document.body.classList.toggle('dark')?1:'';
+$('#out').onclick=()=>A.signOut(auth);
+function login(){$('#app').innerHTML=`<section><h2>${T('تسجيل الدخول','Sign in')}</h2><form id="f" class="row"><input id="u" placeholder="${T('اسم المستخدم','Username')}" required><input id="p" type="password" placeholder="${T('كلمة المرور','Password')}" required><button>${T('دخول','Sign in')}</button></form></section>`;
+$('#f').onsubmit=e=>{e.preventDefault();run(async()=>{const s=await F.getDoc(ref('logins',$('#u').value.trim().toLowerCase()));if(!s.exists())throw Error(T('المستخدم غير موجود','Unknown user'));await A.signInWithEmailAndPassword(auth,s.data().email,$('#p').value)})}}
+A.onAuthStateChanged(auth,u=>run(async()=>{stops.forEach(s=>s());stops=[];stopY?.();me=null;$('#out').hidden=!u;if(!u)return login();
+const m=await F.getDoc(ref('members',u.uid));if(!m.exists())return A.signOut(auth);me=m.data();
+if(me.role=='admin'&&!(await F.getDoc(ref('config','app'))).exists())await F.setDoc(ref('config','app'),conf);
+stops.push(F.onSnapshot(ref('config','app'),s=>{conf={...conf,...s.data()};document.documentElement.style.setProperty('--c',conf.color);if(conf.logo)$('#logo').src=conf.logo;shell()}));
+stops.push(F.onSnapshot(F.query(F.collection(db,'orders'),F.where('date','>=',today)),s=>{live=s.docs.map(d=>d.data());alerts();if(s.docChanges().some(c=>c.type!='removed')&&me.role=='bakery'){navigator.vibrate?.(300);if(window.Notification?.permission=='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('🥖 wazzupdog',{body:T('تحديث في طلبات الخبز','Bread order update')}))}}))}));
+function shell(){const staff=me.role=='staff';
+$('#app').innerHTML=`<div id="al"></div>
+${staff||me.role=='admin'?`<section class="np"><h3>${T('إرسال طلب','Send order')}</h3><form id="of"><div class="row"><select id="ob">${opts((staff?[me.branch]:BR).map(b=>[b,BN(b)]))}</select><input type="date" id="od" value="${today}" min="2026-01-01" max="2040-12-31" required><input type="number" id="oq" min="1" required><input type="time" id="ot" value="${conf.time}"></div><textarea id="on" rows="2" style="width:100%" placeholder="${T('ملاحظة (مشكلة في الخبز، محتاج بدري...)','Note (bread problem, need it early...)')}"></textarea><div class="row"><label><input type="checkbox" id="ou"> ‼️ ${T('مهم','Important')}</label><button>${T('إرسال للمخبز','Send to bakery')}</button></div></form></section>`:''}
+<section><div class="row"><input type="date" id="day" value="${day}" min="2026-01-01" max="2040-12-31"><select id="br">${opts([['all',T('الفرعين','Both')],...BR.map(b=>[b,BN(b)])])}</select></div><div id="list"></div><div class="row np"><button id="pdf">PDF</button><button id="xls">${T('إكسيل / مشاركة','Excel / share')}</button>${me.role=='bakery'?`<button id="nt">🔔 ${T('تفعيل التنبيه','Enable alerts')}</button>`:''}</div></section>
+<section><h3 id="mt"></h3><select id="yr">${opts([...Array(15)].map((_,i)=>[2026+i,2026+i]))}</select><div class="grid row" id="months"></div><canvas id="c1"></canvas><canvas id="c2"></canvas></section>
+${me.role=='admin'?settings():''}`;
+$('#br').value=branch;$('#yr').value=day.slice(0,4);
+$('#day').onchange=e=>{if(!e.target.value)return;const y=day.slice(0,4);day=e.target.value;$('#yr').value=day.slice(0,4);y==day.slice(0,4)?draw():year()};
+$('#br').onchange=e=>{branch=e.target.value;draw()};
+$('#yr').onchange=e=>{day=e.target.value+day.slice(4,7)+'-01';$('#day').value=day;year()};
+$('#pdf').onclick=()=>print();$('#xls').onclick=()=>run(excel);
+if($('#nt'))$('#nt').onclick=()=>window.Notification?.requestPermission();
+if($('#of')){const q=()=>$('#oq').value=conf[$('#ob').value];q();$('#ob').onchange=q;
+$('#of').onsubmit=e=>{e.preventDefault();run(async()=>{const b=$('#ob').value,d=$('#od').value,r=ref('orders',d+'_'+b);
+if((await F.getDoc(r)).exists())return alert(T('يوجد طلب لهذا اليوم، التعديل من المدير','An order exists for this day; ask the manager to edit it'));
+await F.setDoc(r,{date:d,branch:b,qty:+$('#oq').value,time:$('#ot').value,note:$('#on').value.trim(),urgent:$('#ou').checked,price:conf.price,status:'sent'});$('#on').value='';alert(T('تم إرسال الطلب ✔','Order sent ✔'))})}}
+if(me.role=='admin')bind();alerts();year()}
+function year(){stopY?.();const y=day.slice(0,4);orders=[];draw();stopY=F.onSnapshot(F.query(F.collection(db,'orders'),F.where('date','>=',y+'-01-01'),F.where('date','<=',y+'-12-31')),s=>{orders=s.docs.map(d=>d.data()).sort((a,b)=>a.date.localeCompare(b.date));draw()})}
+function alerts(){if(!$('#al'))return;const u=live.filter(o=>o.urgent&&o.status!='done');$('#al').innerHTML=(conf.notice?`<section class="alert">📢 ${esc(conf.notice)}</section>`:'')+u.map(o=>`<section class="alert">‼️ ${BN(o.branch)} ${o.date}: ${esc(o.note)}</section>`).join('')}
+const pick=()=>orders.filter(o=>branch=='all'||o.branch==branch);
+function draw(){if(!$('#list'))return;const all=pick(),d=all.filter(o=>o.date==day),m=day.slice(0,7),mo=all.filter(o=>o.date.startsWith(m));
+$('#list').innerHTML=`<h2>🥖 ${sum(d)} — ${cost(d)}</h2>`+(d.map(o=>`<div class="order"><b>${BN(o.branch)}: ${o.qty}</b> ⏰ ${o.time} ${o.urgent?'‼️':''}<br>${esc(o.note)}<br>${ST(o.status)}<div class="row np" data-id="${o.date}_${o.branch}">${me.role=='bakery'&&o.status!='done'?`<button data-a="${o.status=='sent'?'received':'done'}">${o.status=='sent'?T('استلمت الطلب','Got the order'):T('تم التسليم','Delivered')}</button>`:''}${me.role=='admin'?`<button data-a="edit">✏️</button><button data-a="del">🗑️</button>`:''}</div></div>`).join('')||T('لا يوجد طلب في هذا اليوم','No order on this day'));
+$('#list').querySelectorAll('[data-a]').forEach(x=>x.onclick=()=>run(async()=>{const r=ref('orders',x.parentElement.dataset.id),a=x.dataset.a;
+if(a=='del'){if(confirm(T('مسح الطلب؟','Delete order?')))await F.deleteDoc(r)}else if(a=='edit'){const q=+prompt(T('العدد الجديد','New quantity'));if(!Number.isInteger(q)||q<1)return;const n=prompt(T('الملاحظة','Note'),d.find(o=>o.date+'_'+o.branch==r.id).note);await F.updateDoc(r,{qty:q,status:'sent',...(n!==null&&{note:n})})}else await F.updateDoc(r,{status:a})}));
+$('#mt').textContent=T('تقرير ','Report ')+m+': 🥖 '+sum(mo)+' — '+cost(mo);
+const tot=[...Array(12)].map((_,i)=>String(i+1).padStart(2,'0'));
+$('#months').innerHTML=tot.map(n=>`<button data-m="${n}" class="${n==day.slice(5,7)?'on':''}">📅 ${n}<br>${sum(all.filter(o=>o.date.slice(5,7)==n))}</button>`).join('');
+$('#months').querySelectorAll('button').forEach(b=>b.onclick=()=>{day=m.slice(0,5)+b.dataset.m+'-01';$('#day').value=day;draw()});
+const days=[...Array(new Date(+m.slice(0,4),+m.slice(5),0).getDate())].map((_,i)=>String(i+1).padStart(2,'0'));
+const make=(id,type,labels,key,old)=>{old?.destroy();return new Chart($(id),{type,data:{labels,datasets:BR.filter(b=>branch=='all'||b==branch).map(b=>({label:BN(b),backgroundColor:b=='juffair'?conf.color:'#e0a030',data:labels.map(l=>sum(all.filter(o=>o.branch==b&&key(o)==l)))}))},options:{animation:false}})};
+chart1=make('#c1','bar',days,o=>o.date.startsWith(m)&&o.date.slice(8),chart1);chart2=make('#c2','bar',tot,o=>o.date.slice(5,7),chart2)}
+async function excel(){const m=day.slice(0,7),rows=pick().filter(o=>o.date.startsWith(m)).map(o=>({Date:o.date,Branch:o.branch,Qty:o.qty,BHD:+(o.qty*o.price).toFixed(3),Time:o.time,Status:o.status,Note:o.note}));
+const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(rows),m);
+const file=new File([XLSX.write(wb,{type:'array',bookType:'xlsx'})],`bread-${m}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]}).catch(()=>{});else XLSX.writeFile(wb,file.name)}
+const settings=()=>`<section class="np"><h3>⚙️ ${T('إعدادات المدير','Manager settings')}</h3><div class="row">${[['price',T('السعر','Price'),'number'],['time',T('وقت الفتح','Opening'),'time'],['juffair',BN('juffair'),'number'],['hamala',BN('hamala'),'number'],['color',T('اللون','Color'),'color'],['notice',T('تنبيه للكل','Notice to all'),'text']].map(([k,n,t])=>`<label>${n} <input data-k="${k}" type="${t}" step="0.001" value="${esc(conf[k])}"></label>`).join('')}<label>${T('اللوجو','Logo')} <input type="file" id="lg" accept="image/*"></label><button id="save">${T('حفظ','Save')}</button></div>
+<h3>${T('الحسابات وكلمات المرور','Accounts and passwords')}</h3><div class="row"><select id="au">${opts(['juffair','hamala','bakery','admin'].map(x=>[x,x]))}</select><input id="ap" type="password" minlength="6" placeholder="${T('كلمة مرور جديدة','New password')}"><button id="set">${T('حفظ كلمة المرور','Set password')}</button></div></section>`;
+function bind(){$('#save').onclick=()=>run(async()=>{const c={};document.querySelectorAll('[data-k]').forEach(i=>c[i.dataset.k]=i.type=='number'?+i.value:i.value);const f=$('#lg').files[0];if(f){const img=await createImageBitmap(f),cv=document.createElement('canvas');cv.width=cv.height=192;cv.getContext('2d').drawImage(img,0,0,192,192);c.logo=cv.toDataURL()}await F.setDoc(ref('config','app'),c,{merge:true});alert('✔')});
+$('#set').onclick=()=>run(async()=>{const u=$('#au').value,p=$('#ap').value;if(p.length<6)return alert(T('6 أحرف على الأقل','At least 6 characters'));
+if(u=='admin'){await A.updatePassword(auth.currentUser,p)}else{const old=(await F.getDoc(ref('logins',u))).data(),x=A.getAuth(initializeApp(cfg,'x'+Date.now())),email=`${u}.${Date.now()}@wazzupbread.app`;await A.setPersistence(x,A.inMemoryPersistence);
+const {user}=await A.createUserWithEmailAndPassword(x,email,p),w=F.writeBatch(db);w.set(ref('members',user.uid),{role:u=='bakery'?'bakery':'staff',branch:u=='bakery'?'':u});w.set(ref('logins',u),{email,uid:user.uid});if(old)w.delete(ref('members',old.uid));await w.commit()}
+$('#ap').value='';alert(T('تم حفظ كلمة المرور ✔','Password saved ✔'))})}
+lang();login();navigator.serviceWorker?.register('sw.js');
+</script></body></html>

@@ -1,0 +1,19 @@
+rules_version='2';
+service cloud.firestore{match /databases/{db}/documents{
+ function ok(){return request.auth!=null&&exists(/databases/$(db)/documents/members/$(request.auth.uid));}
+ function me(){return get(/databases/$(db)/documents/members/$(request.auth.uid)).data;}
+ function admin(){return ok()&&me().role=='admin';}
+ match /logins/{u}{allow get:if true;allow write:if admin();}
+ match /members/{id}{allow get:if request.auth.uid==id||admin();allow write:if admin();}
+ match /config/{c}{allow read:if ok();allow write:if admin();}
+ match /orders/{id}{
+  allow read:if ok();
+  allow delete:if admin();
+  allow create:if admin()||(ok()&&me().role=='staff'&&request.resource.data.branch==me().branch
+   &&id==request.resource.data.date+'_'+me().branch&&request.resource.data.status=='sent'
+   &&request.resource.data.qty is int&&request.resource.data.qty>0
+   &&request.resource.data.price==get(/databases/$(db)/documents/config/app).data.price);
+  allow update:if admin()||(ok()&&me().role=='bakery'
+   &&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+ }
+}}
