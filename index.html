@@ -47,10 +47,10 @@ if(store.d)document.body.className='dark';$('#dark').onclick=()=>store.d=documen
 $('#out').onclick=()=>A.signOut(auth);
 function login(){$('#app').innerHTML=`<section class="login"><img src="icon.png" alt="wazzupdog"><h2>${T('طلبات الخبز','Bread orders')}</h2><form id="f"><input id="p" type="password" placeholder="${T('كلمة المرور','Password')}" required><button>${T('دخول','Sign in')}</button></form></section>`;
 if(!cfg?.apiKey||cfg.apiKey.startsWith('PUT'))$('#app').insertAdjacentHTML('afterbegin','<section class="alert">⚠️ config.js: ضع بيانات Firebase</section>');
-$('#f').onsubmit=ev=>{ev.preventDefault();run(async()=>{const p=$('#p').value;
-for(const u of ['admin','juffair','hamala','bakery']){const d=await F.getDoc(ref('logins',u));if(!d.exists())continue;
+$('#f').onsubmit=ev=>{ev.preventDefault();run(async()=>{const p=$('#p').value;let found=[];
+for(const u of ['admin','juffair','hamala','bakery']){const d=await F.getDoc(ref('logins',u));if(!d.exists())continue;found.push(u);
 try{await A.signInWithEmailAndPassword(auth,d.data().email,p);return}catch(e){if(!['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(e.code))throw e}}
-alert(T('كلمة المرور غير صحيحة','Wrong password'))})}}
+alert(found.includes('admin')?'كلمة المرور لا تطابق الإيميل المكتوب في logins/admin. الحسابات الموجودة: '+found.join(', '):'مستند logins/admin غير موجود في Firestore (مشروع '+cfg.projectId+')')})}}
 A.onAuthStateChanged(auth,u=>run(async()=>{stops.forEach(s=>s());stops=[];stopY?.();me=null;$('#out').hidden=!u;if(!u)return login();
 const m=await F.getDoc(ref('members',u.uid));if(!m.exists()){alert(T('الحساب غير مضاف في members. UID: ','Account missing from members. UID: ')+u.uid);return A.signOut(auth)}me=m.data();
 if(me.role=='admin'&&!(await F.getDoc(ref('config','app'))).exists())await F.setDoc(ref('config','app'),conf);
