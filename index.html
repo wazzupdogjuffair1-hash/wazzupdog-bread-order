@@ -13,10 +13,19 @@ button{background:var(--c);color:#fff;border:0;cursor:pointer}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .grid button{background:var(--bg);color:var(--ink)}.grid .on{outline:3px solid var(--c)}
 .order{border-inline-start:6px solid var(--c);padding:8px;margin:8px 0}.alert{background:#ffd600;color:#000;font-weight:700}
+header{padding:16px;border-radius:0 0 24px 24px;box-shadow:0 6px 20px #0003;position:sticky;top:0;z-index:5}
+header button{background:#fff2;min-width:44px}
+section{box-shadow:0 8px 24px #5a2a1018;border:1px solid #a0603022;padding:18px}
+h2,h3{margin:4px 0 12px}button{font-weight:700;min-height:44px}button:active{transform:scale(.97)}
+input,select,textarea{border-color:#a0603055;min-height:44px}:focus-visible{outline:3px solid #e0a030}
+.order{background:var(--bg);border-radius:12px;padding:12px}
+.login{max-width:360px;margin:32px auto;text-align:center}.login img{width:120px;border-radius:28px}
+.login form{display:grid;gap:12px}
 @media print{header,.np{display:none!important}body{background:#fff;color:#000}}
 </style></head><body>
 <header><img id="logo" src="icon.png" alt="wazzupdog"><b>wazzupdog 🥖 bread order</b><button id="lang">EN</button><button id="dark">🌓</button><button id="out" hidden>⎋</button></header>
 <main id="app"></main>
+<script>setTimeout(()=>{const a=document.getElementById('app');if(!a.innerHTML)a.innerHTML='<section class="alert">⚠️ التطبيق لم يعمل. تأكد أن config.js يبدأ بـ export default وأن كل الملفات مرفوعة، وافتح الموقع من رابط GitHub Pages.</section>'},7000)</script>
 <script type="module">
 import cfg from './config.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
@@ -36,10 +45,14 @@ function lang(){document.documentElement.lang=L;document.documentElement.dir=L==
 $('#lang').onclick=()=>{L=L=='ar'?'en':'ar';store.l=L;lang();me?shell():login()};
 if(store.d)document.body.className='dark';$('#dark').onclick=()=>store.d=document.body.classList.toggle('dark')?1:'';
 $('#out').onclick=()=>A.signOut(auth);
-function login(){$('#app').innerHTML=`<section><h2>${T('تسجيل الدخول','Sign in')}</h2><form id="f" class="row"><input id="u" placeholder="${T('اسم المستخدم','Username')}" required><input id="p" type="password" placeholder="${T('كلمة المرور','Password')}" required><button>${T('دخول','Sign in')}</button></form></section>`;
-$('#f').onsubmit=e=>{e.preventDefault();run(async()=>{const s=await F.getDoc(ref('logins',$('#u').value.trim().toLowerCase()));if(!s.exists())throw Error(T('المستخدم غير موجود','Unknown user'));await A.signInWithEmailAndPassword(auth,s.data().email,$('#p').value)})}}
+function login(){$('#app').innerHTML=`<section class="login"><img src="icon.png" alt="wazzupdog"><h2>${T('طلبات الخبز','Bread orders')}</h2><form id="f"><input id="p" type="password" placeholder="${T('كلمة المرور','Password')}" required><button>${T('دخول','Sign in')}</button></form></section>`;
+if(!cfg?.apiKey||cfg.apiKey.startsWith('PUT'))$('#app').insertAdjacentHTML('afterbegin','<section class="alert">⚠️ config.js: ضع بيانات Firebase</section>');
+$('#f').onsubmit=ev=>{ev.preventDefault();run(async()=>{const p=$('#p').value;
+for(const u of ['admin','juffair','hamala','bakery']){const d=await F.getDoc(ref('logins',u));if(!d.exists())continue;
+try{await A.signInWithEmailAndPassword(auth,d.data().email,p);return}catch(e){if(!['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(e.code))throw e}}
+alert(T('كلمة المرور غير صحيحة','Wrong password'))})}}
 A.onAuthStateChanged(auth,u=>run(async()=>{stops.forEach(s=>s());stops=[];stopY?.();me=null;$('#out').hidden=!u;if(!u)return login();
-const m=await F.getDoc(ref('members',u.uid));if(!m.exists())return A.signOut(auth);me=m.data();
+const m=await F.getDoc(ref('members',u.uid));if(!m.exists()){alert(T('الحساب غير مضاف في members. UID: ','Account missing from members. UID: ')+u.uid);return A.signOut(auth)}me=m.data();
 if(me.role=='admin'&&!(await F.getDoc(ref('config','app'))).exists())await F.setDoc(ref('config','app'),conf);
 stops.push(F.onSnapshot(ref('config','app'),s=>{conf={...conf,...s.data()};document.documentElement.style.setProperty('--c',conf.color);if(conf.logo)$('#logo').src=conf.logo;shell()}));
 stops.push(F.onSnapshot(F.query(F.collection(db,'orders'),F.where('date','>=',today)),s=>{live=s.docs.map(d=>d.data());alerts();if(s.docChanges().some(c=>c.type!='removed')&&me.role=='bakery'){navigator.vibrate?.(300);if(window.Notification?.permission=='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('🥖 wazzupdog',{body:T('تحديث في طلبات الخبز','Bread order update')}))}}))}));
