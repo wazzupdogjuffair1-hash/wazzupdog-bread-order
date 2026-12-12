@@ -39,26 +39,35 @@ const T=(a,e)=>L=='ar'?a:e,esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.cha
 const BN=b=>b=='juffair'?T('الجفير','Juffair'):T('الهملة','Hamala'),BR=['juffair','hamala'];
 const ST=s=>({sent:T('✔ تم الإرسال','✔ Sent'),received:T('✔✔ استلم المخبز، جاري التنفيذ','✔✔ Received, in progress'),done:T('🥖 تم التسليم','🥖 Delivered')})[s];
 const sum=a=>a.reduce((s,o)=>s+o.qty,0),cost=a=>a.reduce((s,o)=>s+o.qty*o.price,0).toFixed(3)+' BHD';
-const run=async f=>{try{await f()}catch(e){alert(T('تعذر تنفيذ العملية: ','Action failed: ')+(e.code||e.message))}};
+const run=async f=>{try{await f()}catch(e){say('❌ '+(e.code||e.message))}};
+const say=t=>{const m=$('#msg');m?m.textContent=t:alert(t)};
 const ref=(...p)=>F.doc(db,...p),opts=a=>a.map(([v,n])=>`<option value="${v}">${n}</option>`).join('');
 function lang(){document.documentElement.lang=L;document.documentElement.dir=L=='ar'?'rtl':'ltr';$('#lang').textContent=L=='ar'?'EN':'ع'}
 $('#lang').onclick=()=>{L=L=='ar'?'en':'ar';store.l=L;lang();me?shell():login()};
 if(store.d)document.body.className='dark';$('#dark').onclick=()=>store.d=document.body.classList.toggle('dark')?1:'';
 $('#out').onclick=()=>A.signOut(auth);
-function login(){$('#app').innerHTML=`<section class="login"><img src="icon.png" alt="wazzupdog"><h2>${T('طلبات الخبز','Bread orders')}</h2><form id="f"><input id="p" type="password" placeholder="${T('كلمة المرور','Password')}" required><button>${T('دخول','Sign in')}</button></form></section>`;
+function login(){$('#app').innerHTML=`<section class="login"><img src="icon.png" alt="wazzupdog"><h2>${T('طلبات الخبز','Bread orders')}</h2><form id="f"><input id="p" type="password" placeholder="${T('كلمة المرور','Password')}" required><button>${T('دخول','Sign in')}</button></form><p id="msg" role="status"></p><small>v5</small></section>`;
 if(!cfg?.apiKey||cfg.apiKey.startsWith('PUT'))$('#app').insertAdjacentHTML('afterbegin','<section class="alert">⚠️ config.js: ضع بيانات Firebase</section>');
-$('#f').onsubmit=ev=>{ev.preventDefault();run(async()=>{const p=$('#p').value;let found=[];
-for(const u of ['admin','juffair','hamala','bakery']){const d=await F.getDoc(ref('logins',u));if(!d.exists())continue;found.push(u);
-try{await A.signInWithEmailAndPassword(auth,d.data().email,p);return}catch(e){if(!['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(e.code))throw e}}
-alert(found.includes('admin')?'كلمة المرور لا تطابق الإيميل المكتوب في logins/admin. الحسابات الموجودة: '+found.join(', '):'مستند logins/admin غير موجود في Firestore (مشروع '+cfg.projectId+')')})}}
+$('#f').onsubmit=ev=>{ev.preventDefault();run(async()=>{const p=$('#p').value;say('⏳ ...');
+const slow=setTimeout(()=>say('⚠️ لا يوجد رد من Firestore: تأكد من إنشاء قاعدة البيانات ونشر Rules'),12000);
+try{for(const r of ['admin','bakery','staff']){const d=await F.getDoc(ref('acct',r));
+try{await A.signInWithEmailAndPassword(auth,d.exists()?d.data().email:DEF[r].e,p);return}catch(e){if(!['auth/invalid-credential','auth/wrong-password','auth/user-not-found'].includes(e.code))throw e}}
+if(p==DEF.admin.p&&!(await F.getDoc(ref('acct','admin'))).exists()){try{await A.createUserWithEmailAndPassword(auth,DEF.admin.e,p);return}catch(e){if(e.code!='auth/email-already-in-use')throw e}}
+say(T('كلمة المرور غير صحيحة','Wrong password'))}finally{clearTimeout(slow)}})}}
+const DEF={admin:{e:'admin@wdbread.app',p:'Wd2729'},bakery:{e:'bakery@wdbread.app',p:'Wd2017'},staff:{e:'staff@wdbread.app',p:'Wd2015'}};
+async function ensure(){for(const r of ['bakery','staff']){if((await F.getDoc(ref('acct',r))).exists())continue;
+try{const x=A.getAuth(initializeApp(cfg,r+Date.now()));await A.setPersistence(x,A.inMemoryPersistence);const {user}=await A.createUserWithEmailAndPassword(x,DEF[r].e,DEF[r].p);
+await F.setDoc(ref('users',user.uid),{role:r});await F.setDoc(ref('acct',r),{email:DEF[r].e,uid:user.uid});await A.signOut(x)}catch(e){if(e.code!='auth/email-already-in-use')console.error(e)}}}
 A.onAuthStateChanged(auth,u=>run(async()=>{stops.forEach(s=>s());stops=[];stopY?.();me=null;$('#out').hidden=!u;if(!u)return login();
-const m=await F.getDoc(ref('members',u.uid));if(!m.exists()){alert(T('الحساب غير مضاف في members. UID: ','Account missing from members. UID: ')+u.uid);return A.signOut(auth)}me=m.data();
+let m=await F.getDoc(ref('users',u.uid));if(!m.exists()&&u.email==DEF.admin.e&&!(await F.getDoc(ref('acct','admin'))).exists()){await F.setDoc(ref('users',u.uid),{role:'admin'});await F.setDoc(ref('acct','admin'),{email:u.email,uid:u.uid});m=await F.getDoc(ref('users',u.uid))}
+if(!m.exists()){alert(T('الحساب غير مضاف في members. UID: ','Account missing from members. UID: ')+u.uid);return A.signOut(auth)}me=m.data();
 if(me.role=='admin'&&!(await F.getDoc(ref('config','app'))).exists())await F.setDoc(ref('config','app'),conf);
+if(me.role=='admin')ensure();
 stops.push(F.onSnapshot(ref('config','app'),s=>{conf={...conf,...s.data()};document.documentElement.style.setProperty('--c',conf.color);if(conf.logo)$('#logo').src=conf.logo;shell()}));
 stops.push(F.onSnapshot(F.query(F.collection(db,'orders'),F.where('date','>=',today)),s=>{live=s.docs.map(d=>d.data());alerts();if(s.docChanges().some(c=>c.type!='removed')&&me.role=='bakery'){navigator.vibrate?.(300);if(window.Notification?.permission=='granted')navigator.serviceWorker.ready.then(r=>r.showNotification('🥖 wazzupdog',{body:T('تحديث في طلبات الخبز','Bread order update')}))}}))}));
 function shell(){const staff=me.role=='staff';
 $('#app').innerHTML=`<div id="al"></div>
-${staff||me.role=='admin'?`<section class="np"><h3>${T('إرسال طلب','Send order')}</h3><form id="of"><div class="row"><select id="ob">${opts((staff?[me.branch]:BR).map(b=>[b,BN(b)]))}</select><input type="date" id="od" value="${today}" min="2026-01-01" max="2040-12-31" required><input type="number" id="oq" min="1" required><input type="time" id="ot" value="${conf.time}"></div><textarea id="on" rows="2" style="width:100%" placeholder="${T('ملاحظة (مشكلة في الخبز، محتاج بدري...)','Note (bread problem, need it early...)')}"></textarea><div class="row"><label><input type="checkbox" id="ou"> ‼️ ${T('مهم','Important')}</label><button>${T('إرسال للمخبز','Send to bakery')}</button></div></form></section>`:''}
+${staff||me.role=='admin'?`<section class="np"><h3>${T('إرسال طلب','Send order')}</h3><form id="of"><div class="row"><select id="ob">${opts(BR.map(b=>[b,BN(b)]))}</select><input type="date" id="od" value="${today}" min="2026-01-01" max="2040-12-31" required><input type="number" id="oq" min="1" required><input type="time" id="ot" value="${conf.time}"></div><textarea id="on" rows="2" style="width:100%" placeholder="${T('ملاحظة (مشكلة في الخبز، محتاج بدري...)','Note (bread problem, need it early...)')}"></textarea><div class="row"><label><input type="checkbox" id="ou"> ‼️ ${T('مهم','Important')}</label><button>${T('إرسال للمخبز','Send to bakery')}</button></div></form></section>`:''}
 <section><div class="row"><input type="date" id="day" value="${day}" min="2026-01-01" max="2040-12-31"><select id="br">${opts([['all',T('الفرعين','Both')],...BR.map(b=>[b,BN(b)])])}</select></div><div id="list"></div><div class="row np"><button id="pdf">PDF</button><button id="xls">${T('إكسيل / مشاركة','Excel / share')}</button>${me.role=='bakery'?`<button id="nt">🔔 ${T('تفعيل التنبيه','Enable alerts')}</button>`:''}</div></section>
 <section><h3 id="mt"></h3><select id="yr">${opts([...Array(15)].map((_,i)=>[2026+i,2026+i]))}</select><div class="grid row" id="months"></div><canvas id="c1"></canvas><canvas id="c2"></canvas></section>
 ${me.role=='admin'?settings():''}`;
@@ -92,11 +101,11 @@ const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_t
 const file=new File([XLSX.write(wb,{type:'array',bookType:'xlsx'})],`bread-${m}.xlsx`,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file]}).catch(()=>{});else XLSX.writeFile(wb,file.name)}
 const settings=()=>`<section class="np"><h3>⚙️ ${T('إعدادات المدير','Manager settings')}</h3><div class="row">${[['price',T('السعر','Price'),'number'],['time',T('وقت الفتح','Opening'),'time'],['juffair',BN('juffair'),'number'],['hamala',BN('hamala'),'number'],['color',T('اللون','Color'),'color'],['notice',T('تنبيه للكل','Notice to all'),'text']].map(([k,n,t])=>`<label>${n} <input data-k="${k}" type="${t}" step="0.001" value="${esc(conf[k])}"></label>`).join('')}<label>${T('اللوجو','Logo')} <input type="file" id="lg" accept="image/*"></label><button id="save">${T('حفظ','Save')}</button></div>
-<h3>${T('الحسابات وكلمات المرور','Accounts and passwords')}</h3><div class="row"><select id="au">${opts(['juffair','hamala','bakery','admin'].map(x=>[x,x]))}</select><input id="ap" type="password" minlength="6" placeholder="${T('كلمة مرور جديدة','New password')}"><button id="set">${T('حفظ كلمة المرور','Set password')}</button></div></section>`;
+<h3>${T('الحسابات وكلمات المرور','Accounts and passwords')}</h3><div class="row"><select id="au">${opts([['staff',T('الموظف','Staff')],['bakery',T('المخبز','Bakery')],['admin',T('المدير','Manager')]])}</select><input id="ap" type="password" minlength="6" placeholder="${T('كلمة مرور جديدة','New password')}"><button id="set">${T('حفظ كلمة المرور','Set password')}</button></div></section>`;
 function bind(){$('#save').onclick=()=>run(async()=>{const c={};document.querySelectorAll('[data-k]').forEach(i=>c[i.dataset.k]=i.type=='number'?+i.value:i.value);const f=$('#lg').files[0];if(f){const img=await createImageBitmap(f),cv=document.createElement('canvas');cv.width=cv.height=192;cv.getContext('2d').drawImage(img,0,0,192,192);c.logo=cv.toDataURL()}await F.setDoc(ref('config','app'),c,{merge:true});alert('✔')});
 $('#set').onclick=()=>run(async()=>{const u=$('#au').value,p=$('#ap').value;if(p.length<6)return alert(T('6 أحرف على الأقل','At least 6 characters'));
-if(u=='admin'){await A.updatePassword(auth.currentUser,p)}else{const old=(await F.getDoc(ref('logins',u))).data(),x=A.getAuth(initializeApp(cfg,'x'+Date.now())),email=`${u}.${Date.now()}@wazzupbread.app`;await A.setPersistence(x,A.inMemoryPersistence);
-const {user}=await A.createUserWithEmailAndPassword(x,email,p),w=F.writeBatch(db);w.set(ref('members',user.uid),{role:u=='bakery'?'bakery':'staff',branch:u=='bakery'?'':u});w.set(ref('logins',u),{email,uid:user.uid});if(old)w.delete(ref('members',old.uid));await w.commit()}
+if(u=='admin'){await A.updatePassword(auth.currentUser,p)}else{const old=(await F.getDoc(ref('acct',u))).data(),x=A.getAuth(initializeApp(cfg,'x'+Date.now())),email=`${u}.${Date.now()}@wdbread.app`;await A.setPersistence(x,A.inMemoryPersistence);
+const {user}=await A.createUserWithEmailAndPassword(x,email,p),w=F.writeBatch(db);w.set(ref('users',user.uid),{role:u});w.set(ref('acct',u),{email,uid:user.uid});if(old)w.delete(ref('users',old.uid));await w.commit()}
 $('#ap').value='';alert(T('تم حفظ كلمة المرور ✔','Password saved ✔'))})}
 lang();login();navigator.serviceWorker?.register('sw.js');
 </script></body></html>
